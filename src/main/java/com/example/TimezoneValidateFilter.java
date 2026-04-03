@@ -7,7 +7,7 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
-import java.time.ZoneOffset;
+import java.util.TimeZone;
 
 public class TimezoneValidateFilter extends HttpFilter {
     @Override
@@ -22,7 +22,7 @@ public class TimezoneValidateFilter extends HttpFilter {
 
         try {
             String token = TimeServlet.normalizeTimezoneToken(tzParam);
-            if (!token.regionMatches(true, 0, "UTC", 0, 3)) {
+            if (token == null || !token.regionMatches(true, 0, "UTC", 0, 3)) {
                 reject(res);
                 return;
             }
@@ -32,7 +32,14 @@ public class TimezoneValidateFilter extends HttpFilter {
             }
 
             String offsetStr = token.substring(3);
-            ZoneOffset.of(offsetStr);
+            TimeZone tz = TimeZone.getTimeZone("GMT" + offsetStr);
+            // For invalid IDs Java returns GMT(0) — treat this as invalid for non-zero offsets
+            String expectedId = "GMT" + offsetStr;
+            boolean looksInvalid = "GMT".equals(tz.getID()) && !"GMT".equalsIgnoreCase(expectedId);
+            if (looksInvalid) {
+                reject(res);
+                return;
+            }
 
             chain.doFilter(req, res);
         } catch (RuntimeException ex) {

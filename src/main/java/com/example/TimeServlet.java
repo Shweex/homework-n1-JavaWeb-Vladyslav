@@ -10,17 +10,17 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import org.thymeleaf.templatemode.TemplateMode;
 
 import java.io.IOException;
-import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.TimeZone;
 
 public class TimeServlet extends HttpServlet {
     private static final String TIME_TEMPLATE = "time";
     private static final String COOKIE_LAST_TZ = "lastTimezone";
-    private static final DateTimeFormatter FORMATTER =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'XXX", Locale.ROOT);
+    private static final DateTimeFormatter DATE_TIME =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
 
     private transient TemplateEngine templateEngine;
 
@@ -40,16 +40,15 @@ public class TimeServlet extends HttpServlet {
             timezoneRaw = readCookie(req, COOKIE_LAST_TZ);
         }
 
-        if (timezoneRaw == null || timezoneRaw.isBlank()) {
-            timezoneRaw = "UTC";
-        }
+        String timezoneToken = normalizeTimezoneToken(timezoneRaw);
+        if (timezoneToken == null) timezoneToken = "UTC";
 
-        ZoneOffset offset = parseUtcOffsetOrUtc(timezoneRaw);
-        OffsetDateTime now = OffsetDateTime.ofInstant(Instant.now(), offset);
-        String formatted = now.format(FORMATTER);
+        String tzLabel = displayLabel(timezoneToken);
+        ZoneId zoneId = toZoneId(timezoneToken);
+        String formatted = LocalDateTime.now(zoneId).format(DATE_TIME) + " " + tzLabel;
 
         if (tzParam != null && !tzParam.isBlank()) {
-            Cookie cookie = new Cookie(COOKIE_LAST_TZ, normalizeTimezoneToken(timezoneRaw));
+            Cookie cookie = new Cookie(COOKIE_LAST_TZ, timezoneToken);
             cookie.setPath(req.getContextPath().isEmpty() ? "/" : req.getContextPath());
             cookie.setHttpOnly(true);
             cookie.setMaxAge(60 * 60 * 24 * 365);
@@ -65,25 +64,41 @@ public class TimeServlet extends HttpServlet {
         templateEngine.process(TIME_TEMPLATE, ctx, resp.getWriter());
     }
 
-    static ZoneOffset parseUtcOffsetOrUtc(String timezoneToken) {
-        String token = normalizeTimezoneToken(timezoneToken);
-        if ("UTC".equalsIgnoreCase(token) || "Z".equalsIgnoreCase(token)) {
-            return ZoneOffset.UTC;
+    static ZoneId toZoneId(String timezoneToken) {
+        if ("UTC".equalsIgnoreCase(timezoneToken)) {
+            return ZoneId.of("UTC");
         }
 
-        String offsetStr = token.substring(3); // after "UTC"
-        return ZoneOffset.of(offsetStr);
+        String offset = timezoneToken.substring(3); // after "UTC"
+        TimeZone tz = TimeZone.getTimeZone("GMT" + offset);
+        return tz.toZoneId();
+    }
+
+    static String displayLabel(String timezoneToken) {
+        if ("UTC".equalsIgnoreCase(timezoneToken)) return "UTC";
+        return timezoneToken;
     }
 
     static String normalizeTimezoneToken(String timezoneToken) {
+        if (timezoneToken == null) return null;
         String t = timezoneToken.trim();
+        if (t.isEmpty()) return null;
+
+        // In URLs '+' can arrive as space depending on encoding
         t = t.replace(" ", "+");
+
         if (t.equalsIgnoreCase("utc")) {
             return "UTC";
         }
         if (t.regionMatches(true, 0, "utc", 0, 3) && t.length() > 3) {
             return "UTC" + t.substring(3);
         }
+
+        if (t.regionMatches(true, 0, "gmt", 0, 3)) {
+            // normalize to UTC-based token for this homework
+            return "UTC" + t.substring(3);
+        }
+
         return t;
     }
 
